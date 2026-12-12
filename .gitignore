@@ -25,3 +25,8 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+
+# Local AI agent instructions & planning docs
+RULES.md
+SPEC.md
+TASKS.md
