@@ -1,0 +1,27 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Test & coverage caches
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Raw downloaded KanjiVG SVGs (re-generated via `python -m src.parser`)
+data/raw/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

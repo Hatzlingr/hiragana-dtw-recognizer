@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hiragana DTW Recognizer — Sample Recorder</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{{ url_for('index') }}">
+        <div class="brand-mark">あ</div>
+        <div>
+          <div class="brand-title">Hiragana DTW Recognizer</div>
+          <div class="brand-sub">Human Handwritten Test Sample Recorder</div>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a class="nav-link" href="{{ url_for('index') }}">Live Demo</a>
+        <a class="nav-link active" href="{{ url_for('record_page') }}">Sample Recorder</a>
+      </nav>
+
+      <div class="badge-group">
+        <span class="badge" id="progress-badge">Recorded: 0 samples (0/46 chars)</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="grid-2">
+      <!-- Left: Drawing Pad & Save -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Record Sample</h2>
+          <span class="pill" id="stroke-count-pill">Strokes: 0</span>
+        </div>
+
+        <div class="target-banner">
+          <div class="target-glyph" id="target-glyph">あ</div>
+          <div class="target-info">
+            <h3 id="target-label">a (U+03042)</h3>
+            <p id="target-count">Saved samples for this character: 0</p>
+          </div>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="record-canvas" class="draw-canvas" aria-label="Sample recording canvas"></canvas>
+        </div>
+
+        <div class="controls">
+          <button id="btn-save" class="btn btn-primary" type="button" disabled>Save Sample</button>
+          <button id="btn-undo" class="btn" type="button" disabled>Undo Stroke</button>
+          <button id="btn-clear" class="btn" type="button" disabled>Clear</button>
+        </div>
+
+        <div class="options-row">
+          <label for="input-author">
+            Author:
+            <input id="input-author" class="field-input" type="text" value="user" size="10" />
+          </label>
+          <label for="chk-auto-next">
+            <input id="chk-auto-next" type="checkbox" checked />
+            Auto-advance next char
+          </label>
+        </div>
+
+        <div id="save-toast" class="toast" role="status" aria-live="polite"></div>
+
+        <p class="hint-text">
+          Saves clean JSON trajectories into <code>data/test_samples/</code>. Shortcuts: <strong>Enter</strong> Save · <strong>Ctrl+Z</strong> Undo · <strong>Esc</strong> Clear.
+        </p>
+      </section>
+
+      <!-- Right: Quick Character Picker (Dropdown + 46-Char Grid) -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Select Target Hiragana (46 Gojuon)</h2>
+          <span class="pill">Click any tile or use dropdown</span>
+        </div>
+
+        <div class="recorder-toolbar">
+          <select id="char-select" class="field-input" aria-label="Select Hiragana character" style="flex: 1; min-width: 180px;"></select>
+          <button id="btn-prev" class="btn" type="button">← Prev</button>
+          <button id="btn-next" class="btn" type="button">Next →</button>
+        </div>
+
+        <div id="char-grid" class="char-grid" role="listbox" aria-label="46 Gojuon Hiragana grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='canvas.js') }}"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      const canvasEl = document.getElementById("record-canvas");
+      const strokeCountPill = document.getElementById("stroke-count-pill");
+      const btnSave = document.getElementById("btn-save");
+      const btnUndo = document.getElementById("btn-undo");
+      const btnClear = document.getElementById("btn-clear");
+      const btnPrev = document.getElementById("btn-prev");
+      const btnNext = document.getElementById("btn-next");
+      const inputAuthor = document.getElementById("input-author");
+      const chkAutoNext = document.getElementById("chk-auto-next");
+      const charSelect = document.getElementById("char-select");
+      const charGrid = document.getElementById("char-grid");
+      const targetGlyph = document.getElementById("target-glyph");
+      const targetLabel = document.getElementById("target-label");
+      const targetCount = document.getElementById("target-count");
+      const progressBadge = document.getElementById("progress-badge");
+      const saveToast = document.getElementById("save-toast");
+
+      let characters = [];
+      let selectedIndex = 0;
+
+      function updateControls(strokes) {
+        const count = strokes.length;
+        strokeCountPill.textContent = "Strokes: " + count;
+        const disabled = count === 0;
+        btnSave.disabled = disabled || characters.length === 0;
+        btnUndo.disabled = disabled;
+        btnClear.disabled = disabled;
+      }
+
+      const pad = new StrokeCanvas(canvasEl, {
+        logicalSize: 360,
+        onChange: updateControls,
+      });
+
+      function showToast(message, ok) {
+        saveToast.textContent = message;
+        saveToast.className = "toast show " + (ok ? "ok" : "err");
+      }
+
+      function renderProgress() {
+        const totalSamples = characters.reduce((sum, c) => sum + (c.sample_count || 0), 0);
+        const covered = characters.filter((c) => (c.sample_count || 0) > 0).length;
+        progressBadge.textContent =
+          "Recorded: " + totalSamples + " samples (" + covered + "/" + characters.length + " chars)";
+      }
+
+      function renderTarget() {
+        const entry = characters[selectedIndex];
+        if (!entry) return;
+        targetGlyph.textContent = entry.char;
+        targetLabel.textContent =
+          entry.romaji + " (U+" + entry.unicode.toUpperCase() + ")";
+        targetCount.textContent =
+          "Saved samples for this character: " + (entry.sample_count || 0);
+        charSelect.value = String(selectedIndex);
+
+        const tiles = charGrid.querySelectorAll(".char-tile");
+        tiles.forEach((tile, i) => {
+          tile.classList.toggle("selected", i === selectedIndex);
+        });
+      }
+
+      function renderSelectors() {
+        charSelect.innerHTML = "";
+        charGrid.innerHTML = "";
+
+        characters.forEach((entry, idx) => {
+          const opt = document.createElement("option");
+          opt.value = String(idx);
+          opt.textContent =
+            entry.char + " (" + entry.romaji + ") — " + (entry.sample_count || 0) + " saved";
+          charSelect.appendChild(opt);
+
+          const tile = document.createElement("button");
+          tile.type = "button";
+          tile.className =
+            "char-tile" +
+            ((entry.sample_count || 0) > 0 ? " has-samples" : "") +
+            (idx === selectedIndex ? " selected" : "");
+          tile.setAttribute("role", "option");
+          tile.setAttribute("aria-selected", idx === selectedIndex ? "true" : "false");
+          tile.innerHTML =
+            '<span class="char-tile-count">' + (entry.sample_count || 0) + "</span>" +
+            '<div class="char-tile-glyph">' + entry.char + "</div>" +
+            '<div class="char-tile-romaji">' + entry.romaji + "</div>";
+          tile.addEventListener("click", () => {
+            selectedIndex = idx;
+            renderTarget();
+          });
+          charGrid.appendChild(tile);
+        });
+
+        renderTarget();
+        renderProgress();
+      }
+
+      async function loadCharacters() {
+        const resp = await fetch("/api/characters");
+        characters = await resp.json();
+        renderSelectors();
+        updateControls(pad.getStrokes());
+      }
+
+      async function saveSample() {
+        const strokes = pad.getStrokes();
+        const entry = characters[selectedIndex];
+        if (strokes.length === 0 || !entry) return;
+
+        btnSave.disabled = true;
+        btnSave.textContent = "Saving...";
+
+        try {
+          const resp = await fetch("/api/record", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              unicode: entry.unicode,
+              char: entry.char,
+              romaji: entry.romaji,
+              author: (inputAuthor.value || "user").trim() || "user",
+              strokes: strokes,
+            }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data.message || "Failed to save sample.");
+          }
+
+          entry.sample_count = data.sample_count_for_char;
+          showToast(
+            "Saved " + entry.char + " (" + entry.romaji + ") → " + data.filepath,
+            true
+          );
+          pad.clear();
+
+          if (chkAutoNext.checked && characters.length > 0) {
+            selectedIndex = (selectedIndex + 1) % characters.length;
+          }
+          renderSelectors();
+        } catch (err) {
+          showToast(err.message || String(err), false);
+        } finally {
+          btnSave.textContent = "Save Sample";
+          updateControls(pad.getStrokes());
+        }
+      }
+
+      charSelect.addEventListener("change", () => {
+        selectedIndex = Number(charSelect.value) || 0;
+        renderTarget();
+      });
+
+      btnPrev.addEventListener("click", () => {
+        if (!characters.length) return;
+        selectedIndex = (selectedIndex - 1 + characters.length) % characters.length;
+        renderTarget();
+      });
+
+      btnNext.addEventListener("click", () => {
+        if (!characters.length) return;
+        selectedIndex = (selectedIndex + 1) % characters.length;
+        renderTarget();
+      });
+
+      btnSave.addEventListener("click", saveSample);
+      btnUndo.addEventListener("click", () => pad.undo());
+      btnClear.addEventListener("click", () => pad.clear());
+
+      document.addEventListener("keydown", (evt) => {
+        if (document.activeElement === inputAuthor) return;
+        if (evt.key === "Enter" && !btnSave.disabled) {
+          evt.preventDefault();
+          saveSample();
+        } else if (evt.key === "Escape") {
+          pad.clear();
+        } else if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "z") {
+          evt.preventDefault();
+          pad.undo();
+        }
+      });
+
+      loadCharacters().catch((err) => {
+        showToast("Failed to load character list: " + err.message, false);
+      });
+    })();
+  </script>
+</body>
+</html>

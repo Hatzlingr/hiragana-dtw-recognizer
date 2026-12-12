@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hiragana DTW Recognizer — Live Demo</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="{{ url_for('index') }}">
+        <div class="brand-mark">あ</div>
+        <div>
+          <div class="brand-title">Hiragana DTW Recognizer</div>
+          <div class="brand-sub">2D Stroke Trajectory · Sakoe-Chiba DTW · Lazy Kakijun</div>
+        </div>
+      </a>
+
+      <nav class="nav-links" aria-label="Main navigation">
+        <a class="nav-link active" href="{{ url_for('index') }}">Live Demo</a>
+        <a class="nav-link" href="{{ url_for('record_page') }}">Sample Recorder</a>
+      </nav>
+
+      <div class="badge-group">
+        <span class="badge" id="backend-badge" title="Active DTW backend">
+          <span class="badge-dot"></span>
+          <span id="backend-text">{{ backend }}{% if c_extension %} (C-ext){% endif %}</span>
+        </span>
+        <span class="badge badge-latency" id="latency-badge">Latency: — ms</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="grid-2">
+      <!-- Left: Canvas Input -->
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Draw a Hiragana Character</h2>
+          <span class="pill" id="stroke-count-pill">Strokes: 0</span>
+        </div>
+
+        <div class="canvas-wrap">
+          <canvas id="draw-canvas" class="draw-canvas" aria-label="Hiragana drawing canvas"></canvas>
+        </div>
+
+        <div class="controls">
+          <button id="btn-predict" class="btn btn-primary" type="button" disabled>Predict</button>
+          <button id="btn-undo" class="btn" type="button" disabled>Undo Stroke</button>
+          <button id="btn-clear" class="btn" type="button" disabled>Clear</button>
+        </div>
+
+        <div class="options-row">
+          <label for="chk-kakijun">
+            <input id="chk-kakijun" type="checkbox" checked />
+            Check Kakijun (order &amp; direction)
+          </label>
+          <label for="sel-k">
+            k-NN:
+            <select id="sel-k">
+              <option value="1" selected>k = 1</option>
+              <option value="3">k = 3</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint-text">
+          Loaded {{ template_count }} templates. Shortcuts: <strong>Enter</strong> Predict · <strong>Ctrl+Z</strong> Undo · <strong>Esc</strong> Clear.
+        </p>
+      </section>
+
+      <!-- Right: Predictions & Kakijun -->
+      <section class="results-stack">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Top-3 Predictions</h2>
+            <span class="pill" id="result-meta">Waiting for input</span>
+          </div>
+          <div id="predictions-container">
+            <div class="empty-state">
+              Draw any of the 46 Gojuon Hiragana characters on the canvas and click <strong>Predict</strong>.
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Kakijun Diagnostics</h2>
+            <span class="pill" id="kakijun-mode-pill">Lazy Check</span>
+          </div>
+          <div id="kakijun-container">
+            <div class="empty-state">
+              Stroke order and stroke direction feedback will appear here after prediction.
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="{{ url_for('static', filename='canvas.js') }}"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      const canvasEl = document.getElementById("draw-canvas");
+      const strokeCountPill = document.getElementById("stroke-count-pill");
+      const btnPredict = document.getElementById("btn-predict");
+      const btnUndo = document.getElementById("btn-undo");
+      const btnClear = document.getElementById("btn-clear");
+      const chkKakijun = document.getElementById("chk-kakijun");
+      const selK = document.getElementById("sel-k");
+      const backendText = document.getElementById("backend-text");
+      const latencyBadge = document.getElementById("latency-badge");
+      const resultMeta = document.getElementById("result-meta");
+      const predictionsEl = document.getElementById("predictions-container");
+      const kakijunEl = document.getElementById("kakijun-container");
+      const kakijunModePill = document.getElementById("kakijun-mode-pill");
+
+      function updateControls(strokes) {
+        const count = strokes.length;
+        strokeCountPill.textContent = "Strokes: " + count;
+        const disabled = count === 0;
+        btnPredict.disabled = disabled;
+        btnUndo.disabled = disabled;
+        btnClear.disabled = disabled;
+      }
+
+      const pad = new StrokeCanvas(canvasEl, {
+        logicalSize: 360,
+        onChange: updateControls,
+      });
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function renderPredictions(data) {
+        if (data.status === "no_match" || !data.predictions || data.predictions.length === 0) {
+          resultMeta.textContent = data.input_stroke_count + " stroke(s) · No match";
+          predictionsEl.innerHTML =
+            '<div class="empty-state">No standard Hiragana template has <strong>' +
+            escapeHtml(data.input_stroke_count) +
+            "</strong> strokes (Gojuon characters have 1–4 strokes).</div>";
+          return;
+        }
+
+        resultMeta.textContent =
+          data.input_stroke_count + " stroke(s) · Top " + data.predictions.length;
+
+        const maxBarRef = Math.max(
+          1.2,
+          ...data.predictions.map((p) => Number(p.distance) || 0)
+        );
+
+        const cardsHtml = data.predictions
+          .map((pred, index) => {
+            const dist = Number(pred.distance);
+            // Closer distance (0.0) renders a fuller bar; larger distance shrinks smoothly.
+            const barPct = Math.max(8, Math.min(100, Math.round((1 - dist / (maxBarRef * 1.15)) * 100)));
+            const rankClass = index === 0 ? " rank-1" : "";
+            return (
+              '<div class="pred-card' + rankClass + '">' +
+                '<div class="pred-glyph">' + escapeHtml(pred.char) + "</div>" +
+                '<div class="pred-meta">' +
+                  '<div class="pred-title-row">' +
+                    '<span class="pred-rank">#' + (index + 1) + "</span>" +
+                    '<span class="pred-romaji">' + escapeHtml(pred.romaji) + "</span>" +
+                    '<span class="pred-unicode">U+' + escapeHtml(pred.unicode.toUpperCase()) + "</span>" +
+                  "</div>" +
+                  '<div class="dist-bar-track" title="DTW proximity bar (lower distance = higher bar)">' +
+                    '<div class="dist-bar-fill" style="width:' + barPct + '%"></div>' +
+                  "</div>" +
+                "</div>" +
+                '<div class="pred-dist">' +
+                  '<div class="pred-dist-val">' + dist.toFixed(4) + "</div>" +
+                  '<div class="pred-dist-label">DTW dist</div>' +
+                "</div>" +
+              "</div>"
+            );
+          })
+          .join("");
+
+        predictionsEl.innerHTML = '<div class="pred-list">' + cardsHtml + "</div>";
+      }
+
+      function renderKakijun(data) {
+        const kj = data.kakijun;
+        if (!kj) {
+          kakijunModePill.textContent = "Disabled / N/A";
+          kakijunEl.innerHTML =
+            '<div class="empty-state">Kakijun diagnostics did not run for this input.</div>';
+          return;
+        }
+
+        kakijunModePill.textContent = kj.checked_permutations
+          ? "Permutations Checked"
+          : "Fast Path (Skipped)";
+
+        const hasOrderIssue = kj.order_correct === false;
+        const hasReversed = Array.isArray(kj.reversed_strokes) && kj.reversed_strokes.length > 0;
+
+        let bannerClass = "status-ok";
+        let statusTitle = "Kakijun Verified";
+        if (hasOrderIssue && hasReversed) {
+          bannerClass = "status-error";
+          statusTitle = "Order & Direction Issue Detected";
+        } else if (hasOrderIssue) {
+          bannerClass = "status-error";
+          statusTitle = "Stroke Order Mismatch";
+        } else if (hasReversed) {
+          bannerClass = "status-warn";
+          statusTitle = "Reversed Stroke Direction";
+        }
+
+        let highlightHtml = "";
+        if (hasOrderIssue || hasReversed) {
+          const fallbackTop = data.predictions && data.predictions[0] ? data.predictions[0] : null;
+          const matchedChar = kj.matched_char || (fallbackTop ? fallbackTop.char : "");
+          const matchedRomaji = kj.matched_romaji || (fallbackTop ? fallbackTop.romaji : "");
+          if (matchedChar) {
+            highlightHtml =
+              '<div class="kakijun-highlight">' +
+                '<span>Detected intended character:</span>' +
+                '<span class="kakijun-highlight-char">' + escapeHtml(matchedChar) + "</span>" +
+                '<span>(' + escapeHtml(matchedRomaji) + ")</span>" +
+              "</div>";
+          }
+        }
+
+        const orderStr = "[" + (kj.detected_order || []).join(", ") + "]";
+        const revStr = hasReversed ? "[" + kj.reversed_strokes.join(", ") + "]" : "None";
+
+        kakijunEl.innerHTML =
+          '<div class="kakijun-banner ' + bannerClass + '">' +
+            '<div class="kakijun-head">' +
+              '<span class="kakijun-title">' + escapeHtml(statusTitle) + "</span>" +
+            "</div>" +
+            highlightHtml +
+            '<p class="kakijun-message">' + escapeHtml(kj.message || "") + "</p>" +
+            '<div class="kakijun-tags">' +
+              '<span class="kakijun-tag">order: ' + escapeHtml(orderStr) + "</span>" +
+              '<span class="kakijun-tag">reversed: ' + escapeHtml(revStr) + "</span>" +
+              '<span class="kakijun-tag">permutations: ' + (kj.checked_permutations ? "yes" : "no") + "</span>" +
+            "</div>" +
+          "</div>";
+      }
+
+      async function runPredict() {
+        const strokes = pad.getStrokes();
+        if (strokes.length === 0) return;
+
+        btnPredict.disabled = true;
+        btnPredict.textContent = "Predicting...";
+
+        try {
+          const resp = await fetch("/api/predict", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              strokes: strokes,
+              k: Number(selK.value) || 1,
+              check_kakijun: chkKakijun.checked,
+            }),
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            throw new Error(data.message || "Prediction request failed.");
+          }
+
+          backendText.textContent =
+            data.backend + (data.c_extension ? " (C-ext)" : "");
+          if (typeof data.latency_ms === "number") {
+            latencyBadge.textContent = "Latency: " + data.latency_ms.toFixed(2) + " ms";
+          }
+
+          renderPredictions(data);
+          renderKakijun(data);
+        } catch (err) {
+          predictionsEl.innerHTML =
+            '<div class="kakijun-banner status-error">' +
+            escapeHtml(err.message || String(err)) +
+            "</div>";
+        } finally {
+          btnPredict.textContent = "Predict";
+          updateControls(pad.getStrokes());
+        }
+      }
+
+      btnPredict.addEventListener("click", runPredict);
+      btnUndo.addEventListener("click", () => pad.undo());
+      btnClear.addEventListener("click", () => {
+        pad.clear();
+        resultMeta.textContent = "Waiting for input";
+      });
+
+      document.addEventListener("keydown", (evt) => {
+        if (evt.key === "Enter" && !btnPredict.disabled) {
+          evt.preventDefault();
+          runPredict();
+        } else if (evt.key === "Escape") {
+          pad.clear();
+        } else if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "z") {
+          evt.preventDefault();
+          pad.undo();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
