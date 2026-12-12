@@ -85,7 +85,7 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card" id="kakijun-card">
           <div class="card-header">
             <h2 class="card-title">Kakijun Diagnostics</h2>
             <span class="pill" id="kakijun-mode-pill">Lazy Check</span>
@@ -116,6 +116,7 @@
       const latencyBadge = document.getElementById("latency-badge");
       const resultMeta = document.getElementById("result-meta");
       const predictionsEl = document.getElementById("predictions-container");
+      const kakijunCard = document.getElementById("kakijun-card");
       const kakijunEl = document.getElementById("kakijun-container");
       const kakijunModePill = document.getElementById("kakijun-mode-pill");
 
@@ -193,6 +194,7 @@
       function renderKakijun(data) {
         const kj = data.kakijun;
         if (!kj) {
+          kakijunCard.classList.remove("card-kakijun-alert");
           kakijunModePill.textContent = "Disabled / N/A";
           kakijunEl.innerHTML =
             '<div class="empty-state">Kakijun diagnostics did not run for this input.</div>';
@@ -205,6 +207,7 @@
 
         const hasOrderIssue = kj.order_correct === false;
         const hasReversed = Array.isArray(kj.reversed_strokes) && kj.reversed_strokes.length > 0;
+        kakijunCard.classList.toggle("card-kakijun-alert", hasOrderIssue || hasReversed);
 
         let bannerClass = "status-ok";
         let statusTitle = "Kakijun Verified";
@@ -297,6 +300,7 @@
       btnUndo.addEventListener("click", () => pad.undo());
       btnClear.addEventListener("click", () => {
         pad.clear();
+        kakijunCard.classList.remove("card-kakijun-alert");
         resultMeta.textContent = "Waiting for input";
       });
 
@@ -306,6 +310,7 @@
           runPredict();
         } else if (evt.key === "Escape") {
           pad.clear();
+          kakijunCard.classList.remove("card-kakijun-alert");
         } else if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "z") {
           evt.preventDefault();
           pad.undo();

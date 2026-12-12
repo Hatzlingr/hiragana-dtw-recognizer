@@ -420,6 +420,12 @@ body {
 }
 
 /* Kakijun feedback banner */
+.results-stack .card-kakijun-alert {
+  order: -1;
+  border-color: var(--danger-border);
+  box-shadow: 0 6px 22px rgba(185, 28, 28, 0.12);
+}
+
 .kakijun-banner {
   border-radius: 12px;
   padding: 14px 16px;

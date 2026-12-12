@@ -17,13 +17,15 @@
   class StrokeCanvas {
     /**
      * @param {HTMLCanvasElement} canvas
-     * @param {{ onChange?: (strokes: number[][][]) => void, logicalSize?: number }} [options]
+     * @param {{ onChange?: (strokes: number[][][]) => void, logicalSize?: number, minStrokeLength?: number }} [options]
      */
     constructor(canvas, options = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d");
       this.onChange = typeof options.onChange === "function" ? options.onChange : null;
       this.logicalSize = options.logicalSize || 360;
+      this.minStrokeLength =
+        typeof options.minStrokeLength === "number" ? options.minStrokeLength : 6;
 
       /** @type {number[][][]} */
       this.strokes = [];
@@ -53,6 +55,17 @@
         Math.max(0, Math.min(this.logicalSize, x)),
         Math.max(0, Math.min(this.logicalSize, y)),
       ];
+    }
+
+    _strokeLength(stroke) {
+      if (!stroke || stroke.length < 2) return 0;
+      let total = 0;
+      for (let i = 1; i < stroke.length; i++) {
+        const dx = stroke[i][0] - stroke[i - 1][0];
+        const dy = stroke[i][1] - stroke[i - 1][1];
+        total += Math.hypot(dx, dy);
+      }
+      return total;
     }
 
     _bindEvents() {
@@ -93,8 +106,18 @@
 
       const finishStroke = (evt) => {
         if (this.activePointerId !== evt.pointerId) return;
+        const finished = this.currentStroke;
         this.activePointerId = null;
         this.currentStroke = null;
+
+        // Discard accidental stray micro-taps (< 6 px in 360x360 logical space)
+        if (finished && this._strokeLength(finished) < this.minStrokeLength) {
+          const idx = this.strokes.lastIndexOf(finished);
+          if (idx !== -1) {
+            this.strokes.splice(idx, 1);
+          }
+        }
+
         this.render();
         this._notify();
       };
