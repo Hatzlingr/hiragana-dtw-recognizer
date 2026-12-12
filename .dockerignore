@@ -1,0 +1,13 @@
+.venv/
+.git/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+data/raw/
+data/test_samples/
+outputs/
+tests/
+RULES.md
+SPEC.md
+TASKS.md

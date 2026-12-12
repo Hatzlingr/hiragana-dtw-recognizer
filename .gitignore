@@ -19,14 +19,14 @@ htmlcov/
 # Raw downloaded KanjiVG SVGs (re-generated via `python -m src.parser`)
 data/raw/
 
+# Internal AI agent planning docs
+RULES.md
+SPEC.md
+TASKS.md
+
 # OS & editor files
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.log
-
-# Local AI agent instructions & planning docs
-RULES.md
-SPEC.md
-TASKS.md

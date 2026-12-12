@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -26,6 +27,14 @@ DEFAULT_MAP_PATH = PROJECT_ROOT / "data" / "hiragana_map.json"
 DEFAULT_TEST_SAMPLES_DIR = PROJECT_ROOT / "data" / "test_samples"
 
 _ROMAJI_SAFE_RE = re.compile(r"^[a-z]+$")
+
+
+def _parse_bool_env(name: str, default: bool = True) -> bool:
+    """Parse a boolean environment variable with a safe default."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off", ""}
 
 
 def _load_hiragana_map(map_path: Path) -> list[dict[str, str]]:
@@ -89,6 +98,7 @@ def create_app(
     templates_dir: Path = DEFAULT_TEMPLATES_DIR,
     test_samples_dir: Path = DEFAULT_TEST_SAMPLES_DIR,
     map_path: Path = DEFAULT_MAP_PATH,
+    enable_recorder: bool | None = None,
 ) -> Flask:
     """Create and configure the Flask application instance."""
     flask_app = Flask(
@@ -99,6 +109,11 @@ def create_app(
     flask_app.config["JSON_AS_ASCII"] = False
     flask_app.config["TEST_SAMPLES_DIR"] = Path(test_samples_dir)
     flask_app.config["MAP_PATH"] = Path(map_path)
+    flask_app.config["ENABLE_RECORDER"] = (
+        _parse_bool_env("ENABLE_RECORDER", default=True)
+        if enable_recorder is None
+        else bool(enable_recorder)
+    )
 
     hiragana_map = _load_hiragana_map(Path(map_path))
     valid_by_unicode = {entry["unicode"]: entry for entry in hiragana_map}
@@ -111,10 +126,22 @@ def create_app(
             backend=ACTIVE_BACKEND,
             c_extension=HAS_C_EXTENSION,
             template_count=len(classifier.templates),
+            enable_recorder=bool(flask_app.config["ENABLE_RECORDER"]),
         )
 
     @flask_app.route("/record", methods=["GET"])
-    def record_page() -> str:
+    def record_page():
+        if not flask_app.config["ENABLE_RECORDER"]:
+            return (
+                "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+                "<title>403 — Sample Recorder Disabled</title></head>"
+                "<body style='font-family:system-ui,sans-serif;max-width:560px;margin:64px auto;padding:0 20px;'>"
+                "<h1>403 Forbidden</h1>"
+                "<p>The Sample Recorder is disabled in this public deployment "
+                "(<code>ENABLE_RECORDER=false</code>).</p>"
+                "<p><a href='/'>← Return to Live Demo</a></p></body></html>",
+                403,
+            )
         return render_template(
             "record.html",
             backend=ACTIVE_BACKEND,
@@ -170,6 +197,17 @@ def create_app(
 
     @flask_app.route("/api/record", methods=["POST"])
     def api_record():
+        if not flask_app.config["ENABLE_RECORDER"]:
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "message": "Sample recorder is disabled in this deployment (ENABLE_RECORDER=false).",
+                    }
+                ),
+                403,
+            )
+
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return (

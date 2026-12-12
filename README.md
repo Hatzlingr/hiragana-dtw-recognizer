@@ -1,3 +1,12 @@
+---
+title: Hiragana DTW Recognizer
+emoji: ✍️
+colorFrom: indigo
+colorTo: slate
+sdk: docker
+app_port: 7860
+---
+
 # Online Handwritten Hiragana Recognition using 2D DTW & Stroke Trajectories
 
 A lightweight, fully explainable **Pattern Recognition (*Pengenalan Pola*)** system for recognizing all **46 standard Gojuon Hiragana** (`あ`–`ん`) in real time from online stroke trajectories—**without deep learning or OCR frameworks**.
@@ -95,7 +104,9 @@ hiragana-dtw-recognizer/
 │   └── test_pipeline.py         # Pytest suite (accuracy, invariance, kakijun, guardrails)
 ├── outputs/
 │   └── plots/                   # Presentation-ready 300-DPI upright PNGs
-└── requirements.txt
+├── Dockerfile                   # Hugging Face Spaces Docker SDK runtime (port 7860)
+├── requirements-deploy.txt      # Lean production dependencies (Flask, NumPy, dtaidistance, Gunicorn)
+└── requirements.txt             # Full local dev, parser, testing & plotting dependencies
 ```
 
 ---
@@ -134,7 +145,7 @@ pytest -v tests/test_pipeline.py
 python -m app.demo
 ```
 - **Live Demo:** `http://127.0.0.1:5000/` — draw any Hiragana character to see Top-3 predictions, DTW distance bars, inference latency, and *kakijun* feedback.
-- **Sample Recorder:** `http://127.0.0.1:5000/record` — quickly collect human handwritten test samples into `data/test_samples/`.
+- **Sample Recorder:** `http://127.0.0.1:5000/record` — quickly collect human handwritten test samples into `data/test_samples/` (enabled locally by default; disabled in Docker/Spaces via `ENABLE_RECORDER=false`).
 
 ### 5. Run Offline Evaluation & Export 300-DPI Plots
 ```bash

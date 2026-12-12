@@ -19,7 +19,9 @@
 
       <nav class="nav-links" aria-label="Main navigation">
         <a class="nav-link active" href="{{ url_for('index') }}">Live Demo</a>
+        {% if enable_recorder %}
         <a class="nav-link" href="{{ url_for('record_page') }}">Sample Recorder</a>
+        {% endif %}
       </nav>
 
       <div class="badge-group">
