@@ -233,3 +233,53 @@ def test_no_forbidden_imports_in_src() -> None:
                     assert alias.name != "KNeighborsClassifier", (
                         f"Forbidden KNeighborsClassifier import in {py_file.name}"
                     )
+
+
+def test_vercel_path_middleware_simulation() -> None:
+    """Verify Vercel /api/index rewrites restore original PATH_INFO cleanly."""
+    from api.index import app as vercel_app
+
+    client = vercel_app.test_client()
+
+    # Direct PATH_INFO="/api/index" must serve index.html (HTTP 200)
+    r_root_direct = client.get("/api/index")
+    assert r_root_direct.status_code == 200
+    html_direct = r_root_direct.get_data(as_text=True)
+    assert "Hiragana DTW Recognizer" in html_direct
+    assert "Top-3 Predictions" in html_direct
+    assert "Sample Recorder" not in html_direct
+
+    # Rewrite with ?__path=/, /static/*, /api/characters, /api/predict
+    r_root_qs = client.get("/api/index?__path=/")
+    assert r_root_qs.status_code == 200
+    assert "Hiragana DTW Recognizer" in r_root_qs.get_data(as_text=True)
+
+    assert client.get("/api/index?__path=/static/canvas.js").status_code == 200
+    assert client.get("/api/index?__path=/static/style.css").status_code == 200
+
+    r_chars = client.get("/api/index?__path=/api/characters")
+    assert r_chars.status_code == 200
+    assert len(r_chars.get_json()) == 46
+
+    ko = _load_template("03053")
+    r_pred = client.post(
+        "/api/index?__path=/api/predict",
+        json={"strokes": ko["strokes"], "k": 1, "check_kakijun": True},
+    )
+    assert r_pred.status_code == 200
+    assert r_pred.get_json()["predictions"][0]["char"] == "こ"
+
+    # Header fallback when __path is absent
+    r_hdr = client.get("/api/index", headers={"X-Matched-Path": "/api/characters"})
+    assert r_hdr.status_code == 200
+    assert len(r_hdr.get_json()) == 46
+
+    # Recorder remains disabled (HTTP 403) in Vercel mode
+    assert client.get("/api/index?__path=/record").status_code == 403
+    assert (
+        client.post(
+            "/api/index?__path=/api/record",
+            json={"unicode": "03053", "char": "こ", "romaji": "ko", "strokes": ko["strokes"]},
+        ).status_code
+        == 403
+    )
