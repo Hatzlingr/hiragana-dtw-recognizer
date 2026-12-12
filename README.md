@@ -1,12 +1,3 @@
----
-title: Hiragana DTW Recognizer
-emoji: ✍️
-colorFrom: indigo
-colorTo: slate
-sdk: docker
-app_port: 7860
----
-
 # Online Handwritten Hiragana Recognition using 2D DTW & Stroke Trajectories
 
 A lightweight, fully explainable **Pattern Recognition (*Pengenalan Pola*)** system for recognizing all **46 standard Gojuon Hiragana** (`あ`–`ん`) in real time from online stroke trajectories—**without deep learning or OCR frameworks**.
@@ -96,6 +87,8 @@ hiragana-dtw-recognizer/
 │   ├── dtw.py                   # Constrained 2D DTW (dtaidistance + fastdtw fallback)
 │   ├── classifier.py            # Pre-filter, manual k-NN Top-3, lazy kakijun diagnostics
 │   └── evaluator.py             # Top-1/Top-3 metrics, confusable pairs, 300-DPI plots
+├── api/
+│   └── index.py                 # Vercel serverless Flask entrypoint
 ├── app/
 │   ├── demo.py                  # Flask server & JSON APIs (/, /record, /api/*)
 │   ├── templates/               # index.html (Live Demo) & record.html (Sample Recorder)
@@ -104,9 +97,9 @@ hiragana-dtw-recognizer/
 │   └── test_pipeline.py         # Pytest suite (accuracy, invariance, kakijun, guardrails)
 ├── outputs/
 │   └── plots/                   # Presentation-ready 300-DPI upright PNGs
-├── Dockerfile                   # Hugging Face Spaces Docker SDK runtime (port 7860)
-├── requirements-deploy.txt      # Lean production dependencies (Flask, NumPy, dtaidistance, Gunicorn)
-└── requirements.txt             # Full local dev, parser, testing & plotting dependencies
+├── vercel.json                  # Vercel routing config
+├── requirements.txt             # Lean runtime dependencies (Flask, NumPy, dtaidistance)
+└── requirements-dev.txt         # Full local dev, parser, testing & plotting dependencies
 ```
 
 ---
@@ -119,14 +112,14 @@ hiragana-dtw-recognizer/
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 **macOS / Linux:**
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 ```
 
 ### 2. Download KanjiVG SVGs & Build the 46 JSON Templates
@@ -145,9 +138,13 @@ pytest -v tests/test_pipeline.py
 python -m app.demo
 ```
 - **Live Demo:** `http://127.0.0.1:5000/` — draw any Hiragana character to see Top-3 predictions, DTW distance bars, inference latency, and *kakijun* feedback.
-- **Sample Recorder:** `http://127.0.0.1:5000/record` — quickly collect human handwritten test samples into `data/test_samples/` (enabled locally by default; disabled in Docker/Spaces via `ENABLE_RECORDER=false`).
+- **Sample Recorder:** `http://127.0.0.1:5000/record` — quickly collect human handwritten test samples into `data/test_samples/` (enabled locally by default; disabled on Vercel via `ENABLE_RECORDER=false`).
 
-### 5. Run Offline Evaluation & Export 300-DPI Plots
+### 5. Deploy to Vercel (Free Hobby Tier)
+1. Push this repository to GitHub.
+2. Import the repository at [vercel.com/new](https://vercel.com/new) and click **Deploy** (zero extra config needed — `vercel.json`, `api/index.py`, and lean `requirements.txt` are preconfigured).
+
+### 6. Run Offline Evaluation & Export 300-DPI Plots
 ```bash
 # Synthetic augmented benchmark across all 46 Gojuon classes:
 python -m src.evaluator --synthetic

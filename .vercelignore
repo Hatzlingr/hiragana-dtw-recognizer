@@ -2,7 +2,6 @@
 .git/
 __pycache__/
 *.py[cod]
-*$py.class
 .pytest_cache/
 data/raw/
 data/test_samples/
@@ -11,3 +10,5 @@ tests/
 RULES.md
 SPEC.md
 TASKS.md
+README.md
+requirements-dev.txt

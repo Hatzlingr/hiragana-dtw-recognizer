@@ -1,4 +1,0 @@
-flask>=3.0.0
-numpy>=1.26.0
-dtaidistance>=2.3.12
-gunicorn>=22.0.0
