@@ -7,11 +7,11 @@
   "use strict";
 
   const STROKE_COLORS = [
-    "#1f2937", // stroke 1: sumi ink
-    "#1d4ed8", // stroke 2: indigo
-    "#b91c1c", // stroke 3: vermilion
-    "#047857", // stroke 4: pine green
-    "#7c3aed", // stroke 5+: violet
+    "#1f1b16", // stroke 1: sumi ink
+    "#26466d", // stroke 2: aizome indigo
+    "#b83b2a", // stroke 3: shu vermilion
+    "#1f6f4a", // stroke 4: matsu pine
+    "#6b446d", // stroke 5+: plum
   ];
 
   class StrokeCanvas {
@@ -148,18 +148,18 @@
       const pad = 28;
 
       ctx.save();
-      ctx.fillStyle = "#fffdf9";
+      ctx.fillStyle = "#fdfbf7";
       ctx.fillRect(0, 0, size, size);
 
-      // Subtle inner frame
-      ctx.strokeStyle = "#e8e3d9";
+      // Subtle inner frame (genkouyoushi writing box)
+      ctx.strokeStyle = "rgba(31, 27, 22, 0.08)";
       ctx.lineWidth = 1;
       ctx.strokeRect(pad, pad, size - pad * 2, size - pad * 2);
 
       // Subtle Japanese practice-box center crosshairs
-      ctx.strokeStyle = "#dfd9ce";
+      ctx.strokeStyle = "rgba(31, 27, 22, 0.11)";
       ctx.lineWidth = 1;
-      ctx.setLineDash([5, 5]);
+      ctx.setLineDash([4, 4]);
       ctx.beginPath();
       ctx.moveTo(mid, pad);
       ctx.lineTo(mid, size - pad);
@@ -201,7 +201,7 @@
         const [sx, sy] = stroke[0];
         ctx.beginPath();
         ctx.arc(sx, sy, 4, 0, Math.PI * 2);
-        ctx.fillStyle = "#fffdf9";
+        ctx.fillStyle = "#fdfbf7";
         ctx.fill();
         ctx.lineWidth = 2;
         ctx.strokeStyle = color;
@@ -210,10 +210,10 @@
         const label = String(idx + 1);
         const lx = Math.min(this.logicalSize - 14, sx + 10);
         const ly = Math.max(14, sy - 6);
-        ctx.font = "700 12px system-ui, -apple-system, sans-serif";
+        ctx.font = '500 12px "IBM Plex Mono", ui-monospace, monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillStyle = "rgba(255, 253, 249, 0.88)";
+        ctx.fillStyle = "rgba(253, 251, 247, 0.92)";
         ctx.beginPath();
         ctx.arc(lx, ly, 8.5, 0, Math.PI * 2);
         ctx.fill();

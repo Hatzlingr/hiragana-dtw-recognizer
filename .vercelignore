@@ -12,3 +12,4 @@ SPEC.md
 TASKS.md
 README.md
 requirements-dev.txt
+*.ipynb

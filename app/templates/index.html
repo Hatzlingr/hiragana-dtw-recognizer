@@ -1,19 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hiragana DTW Recognizer — Live Demo</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&family=Noto+Sans+JP:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
+
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="{{ url_for('index') }}">
-        <div class="brand-mark">あ</div>
+        <div class="brand-mark" lang="ja" aria-hidden="true">あ</div>
         <div>
           <div class="brand-title">Hiragana DTW Recognizer</div>
-          <div class="brand-sub">2D Stroke Trajectory · Sakoe-Chiba DTW · Lazy Kakijun</div>
+          <div class="brand-sub">Stroke trajectory · Sakoe-Chiba 2D DTW · Lazy kakijun</div>
         </div>
       </a>
 
@@ -24,12 +29,13 @@
         {% endif %}
       </nav>
 
-      <div class="badge-group">
-        <span class="badge" id="backend-badge" title="Active DTW backend">
-          <span class="badge-dot"></span>
+      <div class="status-strip" aria-label="Runtime status">
+        <span class="status-item" id="backend-badge" title="Active DTW backend">
+          <span class="status-dot" aria-hidden="true"></span>
           <span id="backend-text">{{ backend }}{% if c_extension %} (C-ext){% endif %}</span>
         </span>
-        <span class="badge badge-latency" id="latency-badge">Latency: — ms</span>
+        <span class="status-sep" aria-hidden="true"></span>
+        <span class="status-item status-latency" id="latency-badge">— ms</span>
       </div>
     </div>
   </header>
@@ -39,8 +45,8 @@
       <!-- Left: Canvas Input -->
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">Draw a Hiragana Character</h2>
-          <span class="pill" id="stroke-count-pill">Strokes: 0</span>
+          <h2 class="card-title">Draw a Hiragana character</h2>
+          <span class="meta-text" id="stroke-count-pill">0 strokes</span>
         </div>
 
         <div class="canvas-wrap">
@@ -49,17 +55,17 @@
 
         <div class="controls">
           <button id="btn-predict" class="btn btn-primary" type="button" disabled>Predict</button>
-          <button id="btn-undo" class="btn" type="button" disabled>Undo Stroke</button>
+          <button id="btn-undo" class="btn" type="button" disabled>Undo</button>
           <button id="btn-clear" class="btn" type="button" disabled>Clear</button>
         </div>
 
         <div class="options-row">
           <label for="chk-kakijun">
             <input id="chk-kakijun" type="checkbox" checked />
-            Check Kakijun (order &amp; direction)
+            Check kakijun (order &amp; direction)
           </label>
           <label for="sel-k">
-            k-NN:
+            k-NN
             <select id="sel-k">
               <option value="1" selected>k = 1</option>
               <option value="3">k = 3</option>
@@ -67,7 +73,11 @@
           </label>
         </div>
         <p class="hint-text">
-          Loaded {{ template_count }} templates. Shortcuts: <strong>Enter</strong> Predict · <strong>Ctrl+Z</strong> Undo · <strong>Esc</strong> Clear.
+          <span>{{ template_count }} templates</span>
+          <span>·</span>
+          <span><kbd>Enter</kbd> Predict</span>
+          <span><kbd>Ctrl+Z</kbd> Undo</span>
+          <span><kbd>Esc</kbd> Clear</span>
         </p>
       </section>
 
@@ -75,12 +85,12 @@
       <section class="results-stack">
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Top-3 Predictions</h2>
-            <span class="pill" id="result-meta">Waiting for input</span>
+            <h2 class="card-title">Top-3 Predictions (Strict Order)</h2>
+            <span class="meta-text" id="result-meta">Ready</span>
           </div>
           <div id="predictions-container">
             <div class="empty-state">
-              Draw any of the 46 Gojuon Hiragana characters on the canvas and click <strong>Predict</strong>.
+              Draw a Hiragana character on the canvas, then select Predict
             </div>
           </div>
         </div>
@@ -88,11 +98,11 @@
         <div class="card" id="kakijun-card">
           <div class="card-header">
             <h2 class="card-title">Kakijun Diagnostics</h2>
-            <span class="pill" id="kakijun-mode-pill">Lazy Check</span>
+            <span class="meta-text" id="kakijun-mode-pill">Lazy check</span>
           </div>
           <div id="kakijun-container">
             <div class="empty-state">
-              Stroke order and stroke direction feedback will appear here after prediction.
+              Stroke order and direction diagnostics run after prediction
             </div>
           </div>
         </div>
@@ -122,7 +132,7 @@
 
       function updateControls(strokes) {
         const count = strokes.length;
-        strokeCountPill.textContent = "Strokes: " + count;
+        strokeCountPill.textContent = count + (count === 1 ? " stroke" : " strokes");
         const disabled = count === 0;
         btnPredict.disabled = disabled;
         btnUndo.disabled = disabled;
@@ -144,16 +154,17 @@
 
       function renderPredictions(data) {
         if (data.status === "no_match" || !data.predictions || data.predictions.length === 0) {
-          resultMeta.textContent = data.input_stroke_count + " stroke(s) · No match";
+          resultMeta.textContent = data.input_stroke_count + " strokes · No match";
           predictionsEl.innerHTML =
-            '<div class="empty-state">No standard Hiragana template has <strong>' +
+            '<div class="empty-state">No Gojuon template has ' +
             escapeHtml(data.input_stroke_count) +
-            "</strong> strokes (Gojuon characters have 1–4 strokes).</div>";
+            " strokes (expected 1–4)</div>";
           return;
         }
 
+        const sLabel = data.input_stroke_count === 1 ? "stroke" : "strokes";
         resultMeta.textContent =
-          data.input_stroke_count + " stroke(s) · Top " + data.predictions.length;
+          data.input_stroke_count + " " + sLabel + " · Top " + data.predictions.length;
 
         const maxBarRef = Math.max(
           1.2,
@@ -163,26 +174,25 @@
         const cardsHtml = data.predictions
           .map((pred, index) => {
             const dist = Number(pred.distance);
-            // Closer distance (0.0) renders a fuller bar; larger distance shrinks smoothly.
-            const barPct = Math.max(8, Math.min(100, Math.round((1 - dist / (maxBarRef * 1.15)) * 100)));
+            const scale = Math.max(0.08, Math.min(1, 1 - dist / (maxBarRef * 1.15)));
             const rankClass = index === 0 ? " rank-1" : "";
             return (
               '<div class="pred-card' + rankClass + '">' +
-                '<div class="pred-glyph">' + escapeHtml(pred.char) + "</div>" +
-                '<div class="pred-meta">' +
-                  '<div class="pred-title-row">' +
-                    '<span class="pred-rank">#' + (index + 1) + "</span>" +
-                    '<span class="pred-romaji">' + escapeHtml(pred.romaji) + "</span>" +
-                    '<span class="pred-unicode">U+' + escapeHtml(pred.unicode.toUpperCase()) + "</span>" +
-                  "</div>" +
-                  '<div class="dist-bar-track" title="DTW proximity bar (lower distance = higher bar)">' +
-                    '<div class="dist-bar-fill" style="width:' + barPct + '%"></div>' +
-                  "</div>" +
-                "</div>" +
-                '<div class="pred-dist">' +
-                  '<div class="pred-dist-val">' + dist.toFixed(4) + "</div>" +
-                  '<div class="pred-dist-label">DTW dist</div>' +
-                "</div>" +
+              '<div class="pred-glyph" lang="ja">' + escapeHtml(pred.char) + "</div>" +
+              '<div class="pred-meta">' +
+              '<div class="pred-title-row">' +
+              '<span class="pred-rank">#' + (index + 1) + "</span>" +
+              '<span class="pred-romaji">' + escapeHtml(pred.romaji) + "</span>" +
+              '<span class="pred-unicode">U+' + escapeHtml(pred.unicode.toUpperCase()) + "</span>" +
+              "</div>" +
+              '<div class="dist-bar-track" title="DTW proximity bar (lower distance = fuller bar)">' +
+              '<div class="dist-bar-fill" style="transform:scaleX(' + scale.toFixed(3) + ')"></div>' +
+              "</div>" +
+              "</div>" +
+              '<div class="pred-dist">' +
+              '<div class="pred-dist-val">' + dist.toFixed(4) + "</div>" +
+              '<div class="pred-dist-label">DTW</div>' +
+              "</div>" +
               "</div>"
             );
           })
@@ -195,31 +205,31 @@
         const kj = data.kakijun;
         if (!kj) {
           kakijunCard.classList.remove("card-kakijun-alert");
-          kakijunModePill.textContent = "Disabled / N/A";
+          kakijunModePill.textContent = "Disabled";
           kakijunEl.innerHTML =
-            '<div class="empty-state">Kakijun diagnostics did not run for this input.</div>';
+            '<div class="empty-state">Kakijun diagnostics did not run for this input</div>';
           return;
         }
 
         kakijunModePill.textContent = kj.checked_permutations
-          ? "Permutations Checked"
-          : "Fast Path (Skipped)";
+          ? "Permutations checked"
+          : "Fast path";
 
         const hasOrderIssue = kj.order_correct === false;
         const hasReversed = Array.isArray(kj.reversed_strokes) && kj.reversed_strokes.length > 0;
         kakijunCard.classList.toggle("card-kakijun-alert", hasOrderIssue || hasReversed);
 
         let bannerClass = "status-ok";
-        let statusTitle = "Kakijun Verified";
+        let statusTitle = "Stroke order and direction verified";
         if (hasOrderIssue && hasReversed) {
           bannerClass = "status-error";
-          statusTitle = "Order & Direction Issue Detected";
+          statusTitle = "Order and direction mismatch";
         } else if (hasOrderIssue) {
           bannerClass = "status-error";
-          statusTitle = "Stroke Order Mismatch";
+          statusTitle = "Stroke order mismatch";
         } else if (hasReversed) {
           bannerClass = "status-warn";
-          statusTitle = "Reversed Stroke Direction";
+          statusTitle = "Reversed stroke direction";
         }
 
         let highlightHtml = "";
@@ -230,28 +240,28 @@
           if (matchedChar) {
             highlightHtml =
               '<div class="kakijun-highlight">' +
-                '<span>Detected intended character:</span>' +
-                '<span class="kakijun-highlight-char">' + escapeHtml(matchedChar) + "</span>" +
-                '<span>(' + escapeHtml(matchedRomaji) + ")</span>" +
+              '<span>Intended character</span>' +
+              '<span class="kakijun-highlight-char" lang="ja">' + escapeHtml(matchedChar) + "</span>" +
+              '<span>(' + escapeHtml(matchedRomaji) + ")</span>" +
               "</div>";
           }
         }
 
         const orderStr = "[" + (kj.detected_order || []).join(", ") + "]";
-        const revStr = hasReversed ? "[" + kj.reversed_strokes.join(", ") + "]" : "None";
+        const revStr = hasReversed ? "[" + kj.reversed_strokes.join(", ") + "]" : "none";
 
         kakijunEl.innerHTML =
           '<div class="kakijun-banner ' + bannerClass + '">' +
-            '<div class="kakijun-head">' +
-              '<span class="kakijun-title">' + escapeHtml(statusTitle) + "</span>" +
-            "</div>" +
-            highlightHtml +
-            '<p class="kakijun-message">' + escapeHtml(kj.message || "") + "</p>" +
-            '<div class="kakijun-tags">' +
-              '<span class="kakijun-tag">order: ' + escapeHtml(orderStr) + "</span>" +
-              '<span class="kakijun-tag">reversed: ' + escapeHtml(revStr) + "</span>" +
-              '<span class="kakijun-tag">permutations: ' + (kj.checked_permutations ? "yes" : "no") + "</span>" +
-            "</div>" +
+          '<div class="kakijun-head">' +
+          '<span class="kakijun-title">' + escapeHtml(statusTitle) + "</span>" +
+          "</div>" +
+          highlightHtml +
+          '<p class="kakijun-message">' + escapeHtml(kj.message || "") + "</p>" +
+          '<div class="kakijun-tags">' +
+          '<span class="kakijun-tag">order ' + escapeHtml(orderStr) + "</span>" +
+          '<span class="kakijun-tag">reversed ' + escapeHtml(revStr) + "</span>" +
+          '<span class="kakijun-tag">permutations ' + (kj.checked_permutations ? "yes" : "no") + "</span>" +
+          "</div>" +
           "</div>";
       }
 
@@ -260,7 +270,7 @@
         if (strokes.length === 0) return;
 
         btnPredict.disabled = true;
-        btnPredict.textContent = "Predicting...";
+        btnPredict.textContent = "Predicting…";
 
         try {
           const resp = await fetch("/api/predict", {
@@ -274,13 +284,13 @@
           });
           const data = await resp.json();
           if (!resp.ok) {
-            throw new Error(data.message || "Prediction request failed.");
+            throw new Error(data.message || "Prediction request failed");
           }
 
           backendText.textContent =
             data.backend + (data.c_extension ? " (C-ext)" : "");
           if (typeof data.latency_ms === "number") {
-            latencyBadge.textContent = "Latency: " + data.latency_ms.toFixed(2) + " ms";
+            latencyBadge.textContent = data.latency_ms.toFixed(2) + " ms";
           }
 
           renderPredictions(data);
@@ -301,7 +311,7 @@
       btnClear.addEventListener("click", () => {
         pad.clear();
         kakijunCard.classList.remove("card-kakijun-alert");
-        resultMeta.textContent = "Waiting for input";
+        resultMeta.textContent = "Ready";
       });
 
       document.addEventListener("keydown", (evt) => {
@@ -319,4 +329,5 @@
     })();
   </script>
 </body>
+
 </html>

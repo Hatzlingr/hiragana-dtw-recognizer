@@ -4,16 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hiragana DTW Recognizer — Sample Recorder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&family=Noto+Sans+JP:wght@400;500;600&display=swap" />
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <a class="brand" href="{{ url_for('index') }}">
-        <div class="brand-mark">あ</div>
+        <div class="brand-mark" lang="ja" aria-hidden="true">あ</div>
         <div>
           <div class="brand-title">Hiragana DTW Recognizer</div>
-          <div class="brand-sub">Human Handwritten Test Sample Recorder</div>
+          <div class="brand-sub">Human handwritten test sample recorder</div>
         </div>
       </a>
 
@@ -22,8 +25,8 @@
         <a class="nav-link active" href="{{ url_for('record_page') }}">Sample Recorder</a>
       </nav>
 
-      <div class="badge-group">
-        <span class="badge" id="progress-badge">Recorded: 0 samples (0/46 chars)</span>
+      <div class="status-strip" aria-label="Recording progress">
+        <span class="status-item" id="progress-badge">0 samples · 0/46 chars</span>
       </div>
     </div>
   </header>
@@ -33,15 +36,15 @@
       <!-- Left: Drawing Pad & Save -->
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">Record Sample</h2>
-          <span class="pill" id="stroke-count-pill">Strokes: 0</span>
+          <h2 class="card-title">Record sample</h2>
+          <span class="meta-text" id="stroke-count-pill">0 strokes</span>
         </div>
 
         <div class="target-banner">
-          <div class="target-glyph" id="target-glyph">あ</div>
+          <div class="target-glyph" id="target-glyph" lang="ja">あ</div>
           <div class="target-info">
             <h3 id="target-label">a (U+03042)</h3>
-            <p id="target-count">Saved samples for this character: 0</p>
+            <p id="target-count">0 saved for this character</p>
           </div>
         </div>
 
@@ -51,39 +54,43 @@
 
         <div class="controls">
           <button id="btn-save" class="btn btn-primary" type="button" disabled>Save Sample</button>
-          <button id="btn-undo" class="btn" type="button" disabled>Undo Stroke</button>
+          <button id="btn-undo" class="btn" type="button" disabled>Undo</button>
           <button id="btn-clear" class="btn" type="button" disabled>Clear</button>
         </div>
 
         <div class="options-row">
           <label for="input-author">
-            Author:
+            Author
             <input id="input-author" class="field-input" type="text" value="user" size="10" />
           </label>
           <label for="chk-auto-next">
             <input id="chk-auto-next" type="checkbox" checked />
-            Auto-advance next char
+            Auto-advance next character
           </label>
         </div>
 
         <div id="save-toast" class="toast" role="status" aria-live="polite"></div>
 
         <p class="hint-text">
-          Saves clean JSON trajectories into <code>data/test_samples/</code>. Shortcuts: <strong>Enter</strong> Save · <strong>Ctrl+Z</strong> Undo · <strong>Esc</strong> Clear.
+          <span>Saves to <code>data/test_samples/</code></span>
+          <span>·</span>
+          <span><kbd>Enter</kbd> Save</span>
+          <span><kbd>Ctrl+Z</kbd> Undo</span>
+          <span><kbd>Esc</kbd> Clear</span>
         </p>
       </section>
 
       <!-- Right: Quick Character Picker (Dropdown + 46-Char Grid) -->
       <section class="card">
         <div class="card-header">
-          <h2 class="card-title">Select Target Hiragana (46 Gojuon)</h2>
-          <span class="pill">Click any tile or use dropdown</span>
+          <h2 class="card-title">Target character (46 Gojuon)</h2>
+          <span class="meta-text" id="grid-summary">46 classes</span>
         </div>
 
         <div class="recorder-toolbar">
-          <select id="char-select" class="field-input" aria-label="Select Hiragana character" style="flex: 1; min-width: 180px;"></select>
-          <button id="btn-prev" class="btn" type="button">← Prev</button>
-          <button id="btn-next" class="btn" type="button">Next →</button>
+          <select id="char-select" class="field-input" aria-label="Select Hiragana character"></select>
+          <button id="btn-prev" class="btn" type="button">Prev</button>
+          <button id="btn-next" class="btn" type="button">Next</button>
         </div>
 
         <div id="char-grid" class="char-grid" role="listbox" aria-label="46 Gojuon Hiragana grid"></div>
@@ -118,7 +125,7 @@
 
       function updateControls(strokes) {
         const count = strokes.length;
-        strokeCountPill.textContent = "Strokes: " + count;
+        strokeCountPill.textContent = count + (count === 1 ? " stroke" : " strokes");
         const disabled = count === 0;
         btnSave.disabled = disabled || characters.length === 0;
         btnUndo.disabled = disabled;
@@ -139,7 +146,7 @@
         const totalSamples = characters.reduce((sum, c) => sum + (c.sample_count || 0), 0);
         const covered = characters.filter((c) => (c.sample_count || 0) > 0).length;
         progressBadge.textContent =
-          "Recorded: " + totalSamples + " samples (" + covered + "/" + characters.length + " chars)";
+          totalSamples + " samples · " + covered + "/" + characters.length + " chars";
       }
 
       function renderTarget() {
@@ -149,12 +156,14 @@
         targetLabel.textContent =
           entry.romaji + " (U+" + entry.unicode.toUpperCase() + ")";
         targetCount.textContent =
-          "Saved samples for this character: " + (entry.sample_count || 0);
+          (entry.sample_count || 0) + " saved for this character";
         charSelect.value = String(selectedIndex);
 
         const tiles = charGrid.querySelectorAll(".char-tile");
         tiles.forEach((tile, i) => {
-          tile.classList.toggle("selected", i === selectedIndex);
+          const isSelected = i === selectedIndex;
+          tile.classList.toggle("selected", isSelected);
+          tile.setAttribute("aria-selected", isSelected ? "true" : "false");
         });
       }
 
@@ -179,7 +188,7 @@
           tile.setAttribute("aria-selected", idx === selectedIndex ? "true" : "false");
           tile.innerHTML =
             '<span class="char-tile-count">' + (entry.sample_count || 0) + "</span>" +
-            '<div class="char-tile-glyph">' + entry.char + "</div>" +
+            '<div class="char-tile-glyph" lang="ja">' + entry.char + "</div>" +
             '<div class="char-tile-romaji">' + entry.romaji + "</div>";
           tile.addEventListener("click", () => {
             selectedIndex = idx;
@@ -205,7 +214,7 @@
         if (strokes.length === 0 || !entry) return;
 
         btnSave.disabled = true;
-        btnSave.textContent = "Saving...";
+        btnSave.textContent = "Saving…";
 
         try {
           const resp = await fetch("/api/record", {
@@ -221,7 +230,7 @@
           });
           const data = await resp.json();
           if (!resp.ok) {
-            throw new Error(data.message || "Failed to save sample.");
+            throw new Error(data.message || "Failed to save sample");
           }
 
           entry.sample_count = data.sample_count_for_char;
