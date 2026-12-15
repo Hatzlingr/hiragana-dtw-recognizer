@@ -41,6 +41,8 @@ def _ensure_2d_contiguous(stroke: np.ndarray) -> np.ndarray:
         raise ValueError(
             f"Stroke for DTW must be a non-empty 2D array of shape (N, 2); got {arr.shape}."
         )
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Stroke coordinates for DTW must be finite numbers.")
     return np.ascontiguousarray(arr, dtype=np.float64)
 
 

@@ -283,3 +283,88 @@ def test_vercel_path_middleware_simulation() -> None:
         ).status_code
         == 403
     )
+
+
+def test_preprocessing_and_dtw_reject_non_finite_and_handle_degenerate_strokes() -> None:
+    """Non-finite coordinates must raise ValueError; 1-point/zero-length strokes stay valid."""
+    with pytest.raises(ValueError, match="finite"):
+        preprocess_strokes([[[0.0, float("nan")], [10.0, 10.0]]])
+
+    with pytest.raises(ValueError, match="finite"):
+        preprocess_strokes([[[float("inf"), 1.0], [10.0, 10.0]]])
+
+    valid_stroke = np.ascontiguousarray(np.zeros((NUM_POINTS, 2)), dtype=np.float64)
+    bad_stroke = valid_stroke.copy()
+    bad_stroke[0, 0] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        compute_stroke_dtw(bad_stroke, valid_stroke)
+
+    # Single-point and zero-length strokes must produce finite (32, 2) C-contiguous arrays
+    for degenerate in ([[[5.0, 5.0]]], [[[5.0, 5.0], [5.0, 5.0]]]):
+        res = preprocess_strokes(degenerate)
+        assert len(res) == 1
+        assert res[0].shape == (NUM_POINTS, 2)
+        assert res[0].dtype == np.float64
+        assert res[0].flags.c_contiguous
+        assert np.all(np.isfinite(res[0]))
+
+
+def test_kakijun_uses_top1_class_template_when_k_gt_1(tmp_path: Path) -> None:
+    """When k > 1 picks a winning class whose best template isn't the global k=1 min,
+    kakijun direction checks must run against the winning Top-1 class template."""
+    s1_down = [[0.0, 0.0], [0.0, 10.0]]
+    s1_up = [[0.0, 10.0], [0.0, 0.0]]
+    s2_right = [[0.0, 10.0], [10.0, 10.0]]
+    s2_left = [[10.0, 10.0], [0.0, 10.0]]
+
+    def _write_tpl(filename: str, code: str, char: str, romaji: str, strokes: list) -> None:
+        doc = {
+            "unicode": code,
+            "char": char,
+            "romaji": romaji,
+            "source": "human",
+            "stroke_count": len(strokes),
+            "strokes": strokes,
+        }
+        (tmp_path / filename).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+    # Class A (こ): 1 exact outlier (dist 0.0) + 2 poor templates -> loses under k=3 mean
+    _write_tpl("03053_1.json", "03053", "こ", "ko", [s1_down, s2_right])
+    _write_tpl("03053_2.json", "03053", "こ", "ko", [s1_up, s2_left])
+    _write_tpl("03053_3.json", "03053", "こ", "ko", [s1_up, s2_left])
+
+    # Class B (い): 3 consistent templates with stroke 2 reversed -> wins Top-1 under k=3
+    for i in range(1, 4):
+        _write_tpl(f"03044_{i}.json", "03044", "い", "i", [s1_down, s2_left])
+
+    clf = HiraganaDTWClassifier(templates_dir=tmp_path)
+    res = clf.predict([s1_down, s2_right], k=3, check_kakijun=True)
+
+    assert res["status"] == "ok"
+    assert res["predictions"][0]["char"] == "い"
+    assert res["kakijun"] is not None
+    assert res["kakijun"]["order_correct"] is True
+    assert res["kakijun"]["reversed_strokes"] == [2]
+
+
+def test_combined_kakijun_order_and_direction_multistroke(
+    classifier: HiraganaDTWClassifier,
+) -> None:
+    """Swapped 4-stroke ほ and swapped+reversed 3-stroke あ produce exact kakijun diagnostics."""
+    ho = _load_template("0307b")
+    ho_swapped = [ho["strokes"][1], ho["strokes"][0], ho["strokes"][2], ho["strokes"][3]]
+    res_ho = classifier.predict(ho_swapped, k=1, check_kakijun=True)
+    assert res_ho["kakijun"]["checked_permutations"] is True
+    assert res_ho["kakijun"]["order_correct"] is False
+    assert res_ho["kakijun"]["detected_order"] == [2, 1, 3, 4]
+    assert res_ho["kakijun"]["matched_char"] == "ほ"
+    assert res_ho["kakijun"]["reversed_strokes"] == []
+
+    a = _load_template("03042")
+    a_mixed = [a["strokes"][1], a["strokes"][0], list(reversed(a["strokes"][2]))]
+    res_a = classifier.predict(a_mixed, k=1, check_kakijun=True)
+    assert res_a["kakijun"]["checked_permutations"] is True
+    assert res_a["kakijun"]["order_correct"] is False
+    assert res_a["kakijun"]["detected_order"] == [2, 1, 3]
+    assert res_a["kakijun"]["matched_char"] == "あ"
+    assert res_a["kakijun"]["reversed_strokes"] == [3]

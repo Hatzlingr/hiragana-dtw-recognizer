@@ -126,10 +126,141 @@ class HiraganaDTWClassifier:
                 reversed_indices.append(idx)
         return reversed_indices
 
+    def _find_best_permutation(
+        self,
+        proc_input: Sequence[np.ndarray],
+        candidate_fwd_dists: Sequence[tuple[TemplateRecord, list[float]]],
+    ) -> tuple[float, tuple[int, ...] | None, TemplateRecord | None, list[float]]:
+        """Search all non-identity stroke permutations using a cached SxS DTW matrix.
+
+        Reuses diagonal forward distances already computed during classification,
+        reducing 4-stroke permutation DTW calls from 92 to 12 per template.
+        """
+        stroke_count = len(proc_input)
+        identity = tuple(range(stroke_count))
+        non_identity_perms = [
+            perm for perm in itertools.permutations(range(stroke_count)) if perm != identity
+        ]
+
+        best_dist = float("inf")
+        best_perm: tuple[int, ...] | None = None
+        best_tpl: TemplateRecord | None = None
+        best_per_stroke: list[float] = []
+
+        for tpl, diag_dists in candidate_fwd_dists:
+            pair_dists: list[list[float]] = [
+                [0.0] * stroke_count for _ in range(stroke_count)
+            ]
+            for in_idx in range(stroke_count):
+                for tpl_idx in range(stroke_count):
+                    if in_idx == tpl_idx:
+                        pair_dists[in_idx][tpl_idx] = diag_dists[in_idx]
+                    else:
+                        d = compute_stroke_dtw(
+                            proc_input[in_idx],
+                            tpl.strokes[tpl_idx],
+                            window=self.window,
+                            return_path=False,
+                            backend=self.backend,
+                        )
+                        assert isinstance(d, float)
+                        pair_dists[in_idx][tpl_idx] = d
+
+            for perm in non_identity_perms:
+                per_stroke = [
+                    pair_dists[perm[tpl_idx]][tpl_idx]
+                    for tpl_idx in range(stroke_count)
+                ]
+                dist = float(np.mean(per_stroke))
+                if dist < best_dist:
+                    best_dist = dist
+                    best_perm = perm
+                    best_tpl = tpl
+                    best_per_stroke = per_stroke
+
+        return best_dist, best_perm, best_tpl, best_per_stroke
+
+    def _find_reversed_candidate(
+        self,
+        proc_input: Sequence[np.ndarray],
+        candidate_fwd_dists: Sequence[tuple[TemplateRecord, list[float]]],
+    ) -> tuple[float, TemplateRecord | None, list[int]]:
+        """Check whether reversing strokes matches another filtered candidate better.
+
+        Reuses already-computed forward stroke distances to avoid duplicate DTW calls.
+        """
+        rev_input = [
+            np.ascontiguousarray(stroke[::-1], dtype=np.float64)
+            for stroke in proc_input
+        ]
+        best_rev_dist = float("inf")
+        best_rev_tpl: TemplateRecord | None = None
+        best_rev_indices: list[int] = []
+
+        for tpl, fwd_dists in candidate_fwd_dists:
+            cand_dists: list[float] = []
+            cand_rev_indices: list[int] = []
+            for idx, (rev_stroke, tpl_stroke, d_fwd) in enumerate(
+                zip(rev_input, tpl.strokes, fwd_dists), start=1
+            ):
+                d_rev = compute_stroke_dtw(
+                    rev_stroke,
+                    tpl_stroke,
+                    window=self.window,
+                    return_path=False,
+                    backend=self.backend,
+                )
+                assert isinstance(d_rev, float)
+                if d_rev < self.improvement_ratio * d_fwd:
+                    cand_dists.append(d_rev)
+                    cand_rev_indices.append(idx)
+                else:
+                    cand_dists.append(d_fwd)
+
+            mean_cand_dist = float(np.mean(cand_dists))
+            if cand_rev_indices and mean_cand_dist < best_rev_dist:
+                best_rev_dist = mean_cand_dist
+                best_rev_tpl = tpl
+                best_rev_indices = cand_rev_indices
+
+        return best_rev_dist, best_rev_tpl, best_rev_indices
+
+    @staticmethod
+    def _format_kakijun_message(
+        order_correct: bool,
+        reversed_strokes: Sequence[int],
+        reversed_alt_match: bool,
+        matched_tpl: TemplateRecord,
+        detected_order: Sequence[int],
+    ) -> str:
+        """Build a concise human-readable kakijun feedback message."""
+        if order_correct and not reversed_strokes:
+            return "Stroke order and direction look correct."
+        if order_correct and reversed_alt_match:
+            return (
+                f"Stroke(s) {list(reversed_strokes)} appear drawn in the reverse direction "
+                f"(matches '{matched_tpl.char}' / {matched_tpl.romaji} when reversed)."
+            )
+        if order_correct:
+            return (
+                f"Stroke order looks correct, but stroke(s) {list(reversed_strokes)} "
+                f"appear drawn in the reverse direction."
+            )
+        if not reversed_strokes:
+            return (
+                f"Stroke order appears incorrect for '{matched_tpl.char}' "
+                f"({matched_tpl.romaji}); matched permutation order {list(detected_order)}."
+            )
+        return (
+            f"Stroke order appears incorrect for '{matched_tpl.char}' "
+            f"({matched_tpl.romaji}); matched permutation order {list(detected_order)} "
+            f"and stroke(s) {list(reversed_strokes)} appear reversed."
+        )
+
     def _diagnose_kakijun(
         self,
         proc_input: Sequence[np.ndarray],
-        candidates: Sequence[TemplateRecord],
+        candidate_fwd_dists: Sequence[tuple[TemplateRecord, list[float]]],
         best_normal_tpl: TemplateRecord,
         best_normal_dist: float,
         best_normal_stroke_dists: Sequence[float],
@@ -150,29 +281,9 @@ class HiraganaDTWClassifier:
 
         if should_check_order:
             checked_permutations = True
-            identity = tuple(range(stroke_count))
-            best_perm_dist = float("inf")
-            best_perm: tuple[int, ...] | None = None
-            best_perm_tpl: TemplateRecord | None = None
-            best_perm_stroke_dists: list[float] = []
-
-            for perm in itertools.permutations(range(stroke_count)):
-                if perm == identity:
-                    continue
-                perm_input = [proc_input[i] for i in perm]
-                for tpl in candidates:
-                    dist, per_stroke = compute_character_distance(
-                        perm_input,
-                        tpl.strokes,
-                        window=self.window,
-                        backend=self.backend,
-                    )
-                    if dist < best_perm_dist:
-                        best_perm_dist = dist
-                        best_perm = perm
-                        best_perm_tpl = tpl
-                        best_perm_stroke_dists = per_stroke
-
+            best_perm_dist, best_perm, best_perm_tpl, best_perm_stroke_dists = (
+                self._find_best_permutation(proc_input, candidate_fwd_dists)
+            )
             if (
                 best_perm is not None
                 and best_perm_tpl is not None
@@ -191,54 +302,16 @@ class HiraganaDTWClassifier:
         )
 
         # If forward matching had high error (e.g., a 1-stroke char drawn
-        # backwards misclassified as another char), check whether reversing
-        # strokes against another filtered candidate yields a much better match.
+        # backwards misclassified as another char), check reversed candidates.
         reversed_alt_match = False
         if (
             order_correct
             and not reversed_strokes
             and best_normal_dist > self.order_threshold
         ):
-            best_rev_dist = float("inf")
-            best_rev_tpl: TemplateRecord | None = None
-            best_rev_indices: list[int] = []
-
-            for tpl in candidates:
-                cand_dists: list[float] = []
-                cand_rev_indices: list[int] = []
-                for idx, (in_stroke, tpl_stroke) in enumerate(
-                    zip(proc_input, tpl.strokes), start=1
-                ):
-                    d_fwd = compute_stroke_dtw(
-                        in_stroke,
-                        tpl_stroke,
-                        window=self.window,
-                        return_path=False,
-                        backend=self.backend,
-                    )
-                    rev_stroke = np.ascontiguousarray(
-                        in_stroke[::-1], dtype=np.float64
-                    )
-                    d_rev = compute_stroke_dtw(
-                        rev_stroke,
-                        tpl_stroke,
-                        window=self.window,
-                        return_path=False,
-                        backend=self.backend,
-                    )
-                    assert isinstance(d_fwd, float) and isinstance(d_rev, float)
-                    if d_rev < self.improvement_ratio * d_fwd:
-                        cand_dists.append(d_rev)
-                        cand_rev_indices.append(idx)
-                    else:
-                        cand_dists.append(d_fwd)
-
-                mean_cand_dist = float(np.mean(cand_dists))
-                if cand_rev_indices and mean_cand_dist < best_rev_dist:
-                    best_rev_dist = mean_cand_dist
-                    best_rev_tpl = tpl
-                    best_rev_indices = cand_rev_indices
-
+            best_rev_dist, best_rev_tpl, best_rev_indices = (
+                self._find_reversed_candidate(proc_input, candidate_fwd_dists)
+            )
             if (
                 best_rev_tpl is not None
                 and best_rev_dist < self.improvement_ratio * best_normal_dist
@@ -247,29 +320,13 @@ class HiraganaDTWClassifier:
                 reversed_strokes = best_rev_indices
                 reversed_alt_match = True
 
-        if order_correct and not reversed_strokes:
-            message = "Stroke order and direction look correct."
-        elif order_correct and reversed_strokes and reversed_alt_match:
-            message = (
-                f"Stroke(s) {reversed_strokes} appear drawn in the reverse direction "
-                f"(matches '{matched_tpl.char}' / {matched_tpl.romaji} when reversed)."
-            )
-        elif order_correct and reversed_strokes:
-            message = (
-                f"Stroke order looks correct, but stroke(s) {reversed_strokes} "
-                f"appear drawn in the reverse direction."
-            )
-        elif not order_correct and not reversed_strokes:
-            message = (
-                f"Stroke order appears incorrect for '{matched_tpl.char}' "
-                f"({matched_tpl.romaji}); matched permutation order {detected_order}."
-            )
-        else:
-            message = (
-                f"Stroke order appears incorrect for '{matched_tpl.char}' "
-                f"({matched_tpl.romaji}); matched permutation order {detected_order} "
-                f"and stroke(s) {reversed_strokes} appear reversed."
-            )
+        message = self._format_kakijun_message(
+            order_correct=order_correct,
+            reversed_strokes=reversed_strokes,
+            reversed_alt_match=reversed_alt_match,
+            matched_tpl=matched_tpl,
+            detected_order=detected_order,
+        )
 
         result: dict[str, Any] = {
             "checked_permutations": checked_permutations,
@@ -321,9 +378,8 @@ class HiraganaDTWClassifier:
 
         class_dists: dict[str, list[float]] = {}
         class_meta: dict[str, TemplateRecord] = {}
-        best_normal_dist = float("inf")
-        best_normal_tpl: TemplateRecord = candidates[0]
-        best_normal_stroke_dists: list[float] = []
+        best_by_class: dict[str, tuple[float, TemplateRecord, list[float]]] = {}
+        candidate_fwd_dists: list[tuple[TemplateRecord, list[float]]] = []
 
         for tpl in candidates:
             dist, per_stroke = compute_character_distance(
@@ -334,11 +390,11 @@ class HiraganaDTWClassifier:
             )
             class_dists.setdefault(tpl.unicode, []).append(dist)
             class_meta.setdefault(tpl.unicode, tpl)
+            candidate_fwd_dists.append((tpl, per_stroke))
 
-            if dist < best_normal_dist:
-                best_normal_dist = dist
-                best_normal_tpl = tpl
-                best_normal_stroke_dists = per_stroke
+            prev_best = best_by_class.get(tpl.unicode)
+            if prev_best is None or dist < prev_best[0]:
+                best_by_class[tpl.unicode] = (dist, tpl, per_stroke)
 
         ranked_classes: list[tuple[float, TemplateRecord]] = []
         for unicode_hex, dists in class_dists.items():
@@ -352,6 +408,11 @@ class HiraganaDTWClassifier:
             ranked_classes.append((score, class_meta[unicode_hex]))
 
         ranked_classes.sort(key=lambda item: item[0])
+
+        top1_unicode = ranked_classes[0][1].unicode
+        best_normal_dist, best_normal_tpl, best_normal_stroke_dists = best_by_class[
+            top1_unicode
+        ]
 
         predictions = [
             {
@@ -367,7 +428,7 @@ class HiraganaDTWClassifier:
         if check_kakijun:
             kakijun = self._diagnose_kakijun(
                 proc_input=proc_input,
-                candidates=candidates,
+                candidate_fwd_dists=candidate_fwd_dists,
                 best_normal_tpl=best_normal_tpl,
                 best_normal_dist=best_normal_dist,
                 best_normal_stroke_dists=best_normal_stroke_dists,

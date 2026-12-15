@@ -37,6 +37,8 @@ def _validate_and_clean_strokes(
             raise ValueError(
                 f"Each stroke must have shape (M, 2); got {arr.shape}."
             )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError("Stroke coordinates must be finite numbers.")
         cleaned.append(arr)
 
     if not cleaned:
